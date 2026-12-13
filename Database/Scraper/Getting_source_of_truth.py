@@ -45,6 +45,18 @@ LANGUAGES =  [
     {'language_code': 'ZH-TW', 'language_name': 'Chinese'}
 ]
 
+# AniList countryOfOrigin grąžina šalies kodą (ISO 3166-1), o ne kalbos kodą,
+# todėl jį reikia išversti į Language.language_code
+COUNTRY_TO_LANGUAGE = {
+    'JP': 'JP',
+    'KR': 'KR',
+    'CN': 'ZH-CN',
+    'TW': 'ZH-TW',
+}
+
+# Kuris pavadinimas tampa pagrindiniu (is_prime), jei angliško nėra
+TITLE_PRIORITY = ('english', 'romaji', 'native')
+
 SOURCES = [{'source_name' : 'mangadex', 'source_rank': 1}]
 
 def deliver_sources():
@@ -139,10 +151,27 @@ def tranform_manga_row(row, lang_cache, tag_cache):
     row["anilist_id"] = str(row["anilist_id"])
     row["is_completed"] = row["is_completed"] == "FINISHED"
     row["manga_release_year"] = (row.get("manga_release_year") or {}).get("year")
-    row["manga_original_language_id"] = lang_cache.get(row["manga_original_language_id"])
+    row["manga_original_language_id"] = lang_cache.get(
+        COUNTRY_TO_LANGUAGE.get(row["manga_original_language_id"], row["manga_original_language_id"])
+    )
     row["last_updated"] = datetime.now(timezone.utc)
-    row['tags'] = [tag_cache.get(name) for name in [value.get('name') for value in row['tags'] if value.get('name')] if tag_cache.get(name)] + [tag_cache.get(name) for name in row['genres'] if name and tag_cache.get(name)]
+    tag_names = [value.get('name') for value in (row.get('tags') or [])] + list(row.get('genres') or [])
+    # dict.fromkeys pašalina dublikatus ir išlaiko tvarką
+    row['tags'] = list(dict.fromkeys(tag_cache[name] for name in tag_names if name in tag_cache))
+    row['title'] = build_titles(row.get('title') or {})
     return row
+
+
+def build_titles(title):
+    """Grąžina unikalius pavadinimus su vienu is_prime.
+    Pagrindinis yra angliškas, o jei jo nėra – romaji, tada native.
+    Sutampantys pavadinimai (pvz. romaji == english) įrašomi vieną kartą."""
+    prime = next((title[key] for key in TITLE_PRIORITY if title.get(key)), None)
+    titles = {}
+    for value in title.values():
+        if value and value not in titles:
+            titles[value] = value == prime
+    return [{'title_name': name, 'is_prime': is_prime} for name, is_prime in titles.items()]
 
 
 
@@ -163,11 +192,13 @@ def fetch_manga():
 
 def deliver_mangas():
     rows = fetch_manga()
-    print(rows)
     if not rows:
+        print("AniList returned no mangas.")
         return
     columns = set(Manga.__table__.columns.keys())
-    update_cols = (set(rows[0]) & columns) - {"anilist_id"}
+    # title, genres ir tags nėra Manga stulpeliai: jie keliauja į Title ir MangaTag
+    manga_rows = [{k: v for k, v in r.items() if k in columns} for r in rows]
+    update_cols = set(manga_rows[0]) - {"anilist_id"}
 
     stmt = insert(Manga)
     stmt = stmt.on_conflict_do_update(
@@ -176,7 +207,7 @@ def deliver_mangas():
     ).returning(Manga.anilist_id, Manga.manga_surr_id)
 
     with Session(engine) as session, session.begin():
-        ids = dict(session.execute(stmt, rows).all())
+        ids = dict(session.execute(stmt, manga_rows).all())
 
         tag_links = [
             {"manga_id": ids[r["anilist_id"]], "tag_id": tag_id}
@@ -187,21 +218,21 @@ def deliver_mangas():
             session.execute(insert(MangaTag).on_conflict_do_nothing(), tag_links)
 
         title_links = [
-            {
-                "manga_id": ids[str(r["anilist_id"])],
-                "title_name": title_value,
-                "is_prime": language == "english",
-            }
+            {"manga_id": ids[r["anilist_id"]], **title}
             for r in rows
-            for language, title_value in (r.get("title") or {}).items()
-            if title_value
+            for title in r["title"]
         ]
 
         if title_links:
-            session.execute(
-                insert(Title).on_conflict_do_nothing(),
-                title_links
+            title_stmt = insert(Title)
+            # do_update, kad pakartotinis paleidimas pataisytų seną is_prime
+            title_stmt = title_stmt.on_conflict_do_update(
+                constraint="uq_manga_title",
+                set_={"is_prime": title_stmt.excluded.is_prime},
             )
+            session.execute(title_stmt, title_links)
+
+    print(f"Mangas uploaded successfully! ({len(rows)} mangas, {len(title_links)} titles, {len(tag_links)} tag links)")
 
 
 
@@ -210,4 +241,3 @@ def deliver_mangas():
 #     response = session.execute(query)
 #     for row in response:
 #         print(row)
-

@@ -1,7 +1,6 @@
 import httpx
 import os
 from datetime import datetime, timezone
-from datetime import datetime
 import time
 from sqlalchemy import (
     BigInteger,
@@ -12,7 +11,7 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     Text,
-    UniqueConstraint, create_engine, text
+    UniqueConstraint, create_engine, func, select, text
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
 from sqlalchemy.dialects.postgresql import insert
@@ -92,10 +91,11 @@ class Cover(Base):
     manga_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("Manga.manga_surr_id"), primary_key=True
     )
-    src_id: Mapped[int | None] = mapped_column(
+    src_id: Mapped[int] = mapped_column(
         SmallInteger, ForeignKey("Source.source_surr_id"), primary_key=True
     )
-    volume: Mapped[str | None] = mapped_column(Text, primary_key=True)
+    # PK stulpelis negali būti NULL, todėl viršeliai be tomo numerio saugomi kaip "none"
+    volume: Mapped[str] = mapped_column(Text, primary_key=True)
     cover_src_id: Mapped[str | None] = mapped_column(Text)
     cover_location: Mapped[str | None] = mapped_column(Text)
     cover_link: Mapped[str | None] = mapped_column(Text)
@@ -178,20 +178,17 @@ class MangaCreators(Base):
     )
     role: Mapped[str] = mapped_column(Text, primary_key=True)
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+def normalize_database_url(url: str) -> str:
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+DATABASE_URL = normalize_database_url(os.environ["DATABASE_URL"])
 
 engine = create_engine(DATABASE_URL)
 
 if __name__ == "__main__":
     Base.metadata.create_all(engine)
     print("Tables created successfully.")
-
-
-
-
-
-
-
-
-
-

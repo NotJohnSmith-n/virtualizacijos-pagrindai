@@ -1,22 +1,44 @@
 services:
   db:
-    image: postgres
+    # Volume kelias /var/lib/postgresql tinka tik nuo Postgres 18,
+    # todėl versija įrašyta, o ne paliktas "latest"
+    image: postgres:18
     env_file:
-      postgres-cred.env
+      - ./postgres-cred.env
     volumes:
       - pgdata:/var/lib/postgresql
-
-
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - backend
 
   scraper:
     build: ./Scraper
     env_file:
       - ./postgres-cred.env
+    environment:
+      MEDIA_ROOT: /data
+    volumes:
+      # Viršeliai ir skyrių puslapiai
+      - mangadata:/data
     depends_on:
-      - db
-    command: sh -c "sleep 5 && python Main.py"
+      db:
+        # Laukiama, kol DB tikrai priima jungtis (vietoj sleep 5)
+        condition: service_healthy
+    networks:
+      - backend
+      # Scraperiui reikia interneto (AniList, MangaDex), o backend yra internal
+      - public
 
-
+networks:
+  backend:
+    internal: true
+  public:
 
 volumes:
   pgdata:
+  mangadata:
