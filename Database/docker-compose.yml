@@ -1,0 +1,72 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-manga}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-manga}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - backend
+
+  scraper:
+    build: ./Scraper
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      MEDIA_ROOT: /data
+      DOWNLOAD_MANGAS: ${DOWNLOAD_MANGAS:-3}
+      DOWNLOAD_CHAPTERS: ${DOWNLOAD_CHAPTERS:-2}
+      DOWNLOAD_COVERS: ${DOWNLOAD_COVERS:-1}
+      CHAPTER_LANGUAGE: ${CHAPTER_LANGUAGE:-en}
+      DATA_SAVER: ${DATA_SAVER:-1}
+    volumes:
+      - mangadata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+      - egress
+
+  app:
+    image: busybox:1.37.0
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    volumes:
+      - ./infrastructure/site:/www:ro
+      - mangadata:/data:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - frontend
+      - backend
+
+  proxy:
+    image: caddy:2.11-alpine
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - frontend
+
+networks:
+  frontend:
+  backend:
+    internal: true
+  egress:
+
+volumes:
+  pgdata:
+  mangadata:
