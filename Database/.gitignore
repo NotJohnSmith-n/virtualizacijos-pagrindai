@@ -1,2 +1,3 @@
 postgres-cred.env
+.env
 __pycache__/
