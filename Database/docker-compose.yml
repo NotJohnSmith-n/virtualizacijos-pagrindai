@@ -34,14 +34,18 @@ services:
       - backend
       - egress
 
-  app:
-    image: busybox:1.37.0
-    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      MEDIA_ROOT: /data
     volumes:
-      - ./infrastructure/site:/www:ro
       - mangadata:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -50,13 +54,14 @@ services:
       - backend
 
   proxy:
-    image: caddy:2.11-alpine
+    build: ./frontend
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:80"
     volumes:
       - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - mangadata:/data:ro
     depends_on:
-      app:
+      api:
         condition: service_healthy
     networks:
       - frontend
